@@ -14,7 +14,7 @@ python -m voice.server
 
 The installer downloads Moonshine Base, Phonon 31M, Silero, and Smart Turn into `models/voice`. It verifies each download with SHA-256, a file checksum. The service reads local files at startup. Set `--models PATH` on both commands to change the directory.
 
-The default port is 8091. Atlas can call the service directly. To share one HTTP port with other local apps, start Torch with `--voice-port 8091`. The speech service binds to the loopback address on the same host.
+The default port is 8091. Atlas can call the service directly. On a Torch build that lists `--voice-port` in its help, you can share one HTTP port with other local apps. Start Torch with `--voice-port 8091`. The speech service binds to the loopback address on the same host.
 
 ### Speech detection for hands-free calls
 
