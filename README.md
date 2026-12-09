@@ -12,7 +12,7 @@ python -m voice.download
 python -m voice.server
 ```
 
-The installer downloads Moonshine Base, Phonon 31M, and the Silero speech detector into `models/voice`. It verifies each download with SHA-256, a file checksum. The service reads local files at startup. Set `--models PATH` on both commands to change the directory.
+The installer downloads Moonshine Base, Phonon 31M, Silero, and Smart Turn into `models/voice`. It verifies each download with SHA-256, a file checksum. The service reads local files at startup. Set `--models PATH` on both commands to change the directory.
 
 The default port is 8091. Atlas can call the service directly. To share one HTTP port with other local apps, start Torch with `--voice-port 8091`. The speech service binds to the loopback address on the same host.
 
@@ -38,6 +38,28 @@ The Linux Docker web image includes the detector runtime. Run `python3 -m voice.
 Each realtime session has its own detector. It reads local weights and accepts mono 16-bit PCM at 8 to 96 kHz, including browser audio at 24 kHz. A sustained pause ends the turn. The local recognition service accepts up to 30 seconds per request. Atlas splits longer turns into shorter recordings and joins the resulting text.
 
 Older settings use energy detection, which measures the audio volume. To select it, set `ATLAS_VOICE_REALTIME_VAD_PROVIDER=energy` and `ATLAS_VOICE_REALTIME_VAD_MIN_SPEECH_MS=160`. A missing or damaged Silero model or runtime also selects energy detection for that session. The `session.created` event reports the active detector in `session.input_audio_vad.type` and any setup warning in `session.input_audio_vad.warning`.
+
+### Pauses during a conversation
+
+Voice Studio uses Smart Turn v3.2 to estimate whether the speaker has finished a thought. Atlas checks the last eight seconds of microphone audio on the Atlas host. Recognition and turn detection run at the same time. Atlas also checks the transcript for unfinished phrases, brief acknowledgements, and stop commands.
+
+Atlas removes the silence that Silero already confirmed before it asks Smart Turn to score the audio. We tested this on 32 labeled English recordings from human speakers. We used the first 16 complete and first 16 incomplete examples in dataset order. On the last Silero segment of each recording, the model classified 31 of 32 correctly after removing 420 ms of silence. It classified 29 correctly with the silence included. It treated one unfinished turn as complete in the new setup. This small test used a completion probability threshold of 0.35. [Labeled recordings](https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-test/tree/dfc179241fee65b0efe81ca37786f41ce26f38ec)
+
+The standard install includes the 8.7 MB CPU model. For an existing install, run these commands on the Atlas host, then restart Atlas. The installer checks the SHA-256 digest. An install without the model uses transcript cues. The model weights use the BSD 2-Clause license. [Smart Turn model card](https://huggingface.co/pipecat-ai/smart-turn-v3)
+
+```sh
+.venv/bin/python -m pip install -e '.[vad]'
+.venv/bin/python -m voice.download --turn-only
+```
+
+The browser call check uses WAV files as microphone input and creates a local test conversation. It exercises pauses, acknowledgements, interruptions, and spoken stop commands in one call. On macOS with Chrome installed, run these commands against a running Atlas instance.
+
+```sh
+.venv/bin/python -m pip install playwright
+.venv/bin/python benchmarks/check_call_flow.py --fixtures data/call-test-audio
+```
+
+On an M3 Pro, one Chrome call with a simulated microphone passed all six checks. The call used Moonshine Base, Phonon, and Qwen3.5-2B. During “mm-hmm,” Atlas lowered playback volume 185 ms after speech began and continued the same reply. A spoken “stop” silenced the reply 580 ms after the word ended. Three more runs with the same recording took 571–592 ms. These measurements use the browser audio clock. They exclude physical microphone delay, room echo, and speaker delay.
 
 ### Live recognition
 

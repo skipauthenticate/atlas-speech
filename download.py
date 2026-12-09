@@ -7,6 +7,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from atlas_voice.conversation import TURN_MODEL_FILE, TURN_MODEL_SHA256
 from atlas_voice.speech_detection import SILERO_FILE, SILERO_SHA256
 
 MOONSHINE = "moonshine-base-en"
@@ -103,16 +104,25 @@ def install(models: Path, model: str) -> None:
 
 
 def install_vad(models: Path) -> None:
-    target = models / SILERO_FILE
-    if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == SILERO_SHA256:
+    base = "https://raw.githubusercontent.com/snakers4/silero-vad/v6.3"
+    install_verified_file(models, SILERO_FILE, SILERO_SHA256, f"{base}/src/silero_vad/data/silero_vad.onnx")
+
+
+def install_turn_detector(models: Path) -> None:
+    revision = "f766f81d3cfdf7737ac64aad813d91bbfd56bf93"
+    url = f"https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/{revision}/{TURN_MODEL_FILE}"
+    install_verified_file(models, TURN_MODEL_FILE, TURN_MODEL_SHA256, url)
+
+
+def install_verified_file(models: Path, name: str, checksum: str, url: str) -> None:
+    target = models / name
+    if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == checksum:
         print(f"Using {target}")
         return
     models.mkdir(parents=True, exist_ok=True)
-    base = "https://raw.githubusercontent.com/snakers4/silero-vad/v6.3"
-    url = f"{base}/src/silero_vad/data/silero_vad.onnx"
     with tempfile.TemporaryDirectory(dir=models) as work:
-        staged = Path(work) / SILERO_FILE
-        fetch(url, staged, SILERO_SHA256)
+        staged = Path(work) / name
+        fetch(url, staged, checksum)
         staged.replace(target)
     print(f"Installed {target}")
 
@@ -122,13 +132,19 @@ def main() -> None:
     parser.add_argument("--models", type=Path, default=Path("models/voice"))
     parser.add_argument("--stt", choices=(MOONSHINE, PARAKEET, MEDIUM), default=MOONSHINE)
     parser.add_argument("--tts", choices=(PHONON, KITTEN), default=PHONON)
-    parser.add_argument(
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument(
         "--vad-only", action="store_true", help="Install only the Silero speech detector"
     )
+    only.add_argument("--turn-only", action="store_true", help="Install only the acoustic turn detector")
     args = parser.parse_args()
+    if args.turn_only:
+        install_turn_detector(args.models)
+        return
     install_vad(args.models)
     if args.vad_only:
         return
+    install_turn_detector(args.models)
     install(args.models, args.stt)
     install(args.models, args.tts)
 
