@@ -7,6 +7,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from atlas_voice.speech_detection import SILERO_FILE, SILERO_SHA256
+
 MOONSHINE = "moonshine-base-en"
 PARAKEET = "parakeet-tdt-v3"
 KITTEN = "kitten-nano-en"
@@ -100,12 +102,33 @@ def install(models: Path, model: str) -> None:
         print(f"Installed {target}")
 
 
+def install_vad(models: Path) -> None:
+    target = models / SILERO_FILE
+    if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == SILERO_SHA256:
+        print(f"Using {target}")
+        return
+    models.mkdir(parents=True, exist_ok=True)
+    base = "https://raw.githubusercontent.com/snakers4/silero-vad/v6.3"
+    url = f"{base}/src/silero_vad/data/silero_vad.onnx"
+    with tempfile.TemporaryDirectory(dir=models) as work:
+        staged = Path(work) / SILERO_FILE
+        fetch(url, staged, SILERO_SHA256)
+        staged.replace(target)
+    print(f"Installed {target}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models", type=Path, default=Path("models/voice"))
     parser.add_argument("--stt", choices=(MOONSHINE, PARAKEET, MEDIUM), default=MOONSHINE)
     parser.add_argument("--tts", choices=(PHONON, KITTEN), default=PHONON)
+    parser.add_argument(
+        "--vad-only", action="store_true", help="Install only the Silero speech detector"
+    )
     args = parser.parse_args()
+    install_vad(args.models)
+    if args.vad_only:
+        return
     install(args.models, args.stt)
     install(args.models, args.tts)
 

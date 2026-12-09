@@ -12,9 +12,32 @@ python -m voice.download
 python -m voice.server
 ```
 
-The installer downloads Moonshine Base and Phonon 31M into `models/voice`. It verifies each download with SHA-256, a file checksum. The service reads local files at startup. Set `--models PATH` on both commands to change the directory.
+The installer downloads Moonshine Base, Phonon 31M, and the Silero speech detector into `models/voice`. It verifies each download with SHA-256, a file checksum. The service reads local files at startup. Set `--models PATH` on both commands to change the directory.
 
 The default port is 8091. Atlas can call the service directly. To share one HTTP port with other local apps, start Torch with `--voice-port 8091`. The speech service binds to the loopback address on the same host.
+
+### Speech detection for hands-free calls
+
+Atlas runs the speech detector on the computer that serves the web app. A fresh `.env.example` selects Silero v6.3. The model detects when speech starts and when the speaker pauses. Install the optional dependencies and weights on that computer. The download is about 2.1 MiB.
+
+```sh
+python -m pip install -e '.[vad]'
+python -m voice.download --vad-only
+```
+
+Set these values in the Atlas `.env`. Restart Atlas after a change.
+
+```dotenv
+ATLAS_VOICE_REALTIME_VAD_PROVIDER=silero
+ATLAS_VOICE_REALTIME_VAD_MIN_SPEECH_MS=96
+ATLAS_VOICE_REALTIME_VAD_SILENCE_MS=420
+```
+
+The Linux Docker web image includes the detector runtime. Run `python3 -m voice.download --vad-only` on the host from the Atlas checkout before starting Compose. Compose mounts `./models` at `/app/models`. For a custom model directory, install the weights with `--models "$ATLAS_VOICE_MODELS_DIR/voice"`.
+
+Each realtime session has its own detector. It reads local weights and accepts mono 16-bit PCM at 8 to 96 kHz, including browser audio at 24 kHz. A sustained pause ends the turn. The local recognition service accepts up to 30 seconds per request. Atlas splits longer turns into shorter recordings and joins the resulting text.
+
+Older settings use energy detection, which measures the audio volume. To select it, set `ATLAS_VOICE_REALTIME_VAD_PROVIDER=energy` and `ATLAS_VOICE_REALTIME_VAD_MIN_SPEECH_MS=160`. A missing or damaged Silero model or runtime also selects energy detection for that session. The `session.created` event reports the active detector in `session.input_audio_vad.type` and any setup warning in `session.input_audio_vad.warning`.
 
 ### Live recognition
 
@@ -49,6 +72,7 @@ Use `--threads N` to change the number of CPU threads for the Sherpa and Phonon 
 
 | Task | Model | Weight license | Source |
 | --- | --- | --- | --- |
+| Detect speech and pauses | Silero VAD v6.3 | MIT | [Pinned weights](https://github.com/snakers4/silero-vad/tree/v6.3/src/silero_vad/data) · [License](https://github.com/snakers4/silero-vad/blob/v6.3/LICENSE) |
 | Recognize a complete utterance | Moonshine Base English, 8-bit | MIT | [English models](https://github.com/moonshine-ai/moonshine/blob/main/docs/models/available-models.md) · [Sherpa model export](https://k2-fsa.github.io/sherpa/onnx/moonshine/models-v2.html) |
 | Recognize live speech | Moonshine v2 Medium Streaming English, November 2026 weights | MIT | [Model list and licenses](https://github.com/moonshine-ai/moonshine/blob/main/docs/models/available-models.md) |
 | Recognize a complete utterance | NVIDIA Parakeet TDT 0.6B v3, 8-bit | CC BY 4.0 | [NVIDIA model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) |
@@ -77,6 +101,27 @@ curl -sS http://127.0.0.1:8091/v1/audio/transcriptions \
 ## Local measurements
 
 The measurements used an Apple M3 Pro with 36 GB of memory and Python 3.13.5 on December 9, 2026. The Sherpa and Phonon tests used two CPU threads. Each model processed one request before the warm measurements. Model load time excludes the Python process startup and file downloads. The 95th percentile (p95) is the time at or below which 95 percent of the measured requests finished.
+
+### Speech detection and false interruptions
+
+The detector test used 20 ms audio frames at 24 kHz. It used four synthesized English questions and 73 human recordings from one audiobook speaker. The noisy run added 400 ms of noise before each clip and mixed noise with speech at a signal-to-noise ratio of +5 dB. The nine non-speech cases covered silence, three tones, hum, simulated fan noise, one click, eight clicks, and white noise.
+
+| Detector | False starts on non-speech | Clean clips detected | Starts before speech in noise | Noisy clips detected after the file started | Median start on the four clean questions | Processing per frame, median / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Energy, threshold 500, 160 ms | 6/9 | 77/77 | 77/77 | 0/77 | 170 ms | 0.019 / 0.022 ms |
+| Silero v6.3, threshold 0.5, 96 ms | 0/9 | 77/77 | 0/77 | 77/77 | 180 ms | 0.095 / 0.109 ms |
+
+Silero detected the four noisy questions at a median of 190 ms after file start. The audiobook files include leading silence. Their medians were 720 ms clean and 740 ms with noise. These tests used generated noise and one human speaker. They did not measure microphone echo, competing voices, or performance in an actual room. [Audiobook sample](https://huggingface.co/datasets/hf-internal-testing/librispeech_asr_dummy)
+
+The result file contains each sound test and the processing times. [Detector measurements](../benchmarks/speech-detection-mac.json)
+
+To repeat the comparison, use the clean sample from the steps below. Supply `--wav-dir PATH` to include your own command recordings.
+
+```sh
+python -m pip install -e '.[vad]' pyarrow soundfile
+python -m voice.download --vad-only
+python -m voice.benchmark_vad models/bench/clean.parquet
+```
 
 ### Speech recognition
 
