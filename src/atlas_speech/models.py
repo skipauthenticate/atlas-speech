@@ -26,9 +26,7 @@ def load_recognizer(models: Path, model: str, threads: int):
         try:
             from moonshine_voice import ModelArch, Transcriber
         except ImportError as error:
-            raise ValueError(
-                "Install atlas-speech[streaming] to use Moonshine Medium."
-            ) from error
+            raise ValueError("Install atlas-speech[streaming] to use Moonshine Medium.") from error
         path = models / MEDIUM
         if not (path / "streaming_config.json").is_file():
             raise FileNotFoundError(f"Missing {path}. Run atlas-speech-download --stt {MEDIUM}.")

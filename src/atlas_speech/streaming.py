@@ -22,7 +22,8 @@ def mount_stream(app, recognizer, lock, turn_detector=None):
         """Protocol: {"type":"start","sample_rate":16000|24000}, PCM16 blocks, {"type":"finish"}.
 
         Replies: {"type":"partial","text"} while audio arrives, then
-        {"type":"final","text","turn_probability"} and close.
+        {"type":"final","text","turn_probability"} and close. {"type":"flush"} asks for
+        the text so far at once; the reply is a partial with "flushed": true.
         """
         # The caller is a local harness process, not a script from a browser page.
         if socket.headers.get("origin"):
@@ -72,8 +73,20 @@ def mount_stream(app, recognizer, lock, turn_detector=None):
                         return
                     block = message.get("bytes")
                     if block is None:
-                        if json.loads(message.get("text") or "{}") != {"type": "finish"}:
-                            raise ValueError("Send audio or a finish message.")
+                        command = json.loads(message.get("text") or "{}")
+                        if command == {"type": "flush"}:
+                            # The speaker paused: recognize everything heard so far, now.
+                            result = await run_in_threadpool(stream.update_transcription, 1)
+                            await socket.send_json(
+                                {
+                                    "type": "partial",
+                                    "text": transcript_text(result),
+                                    "flushed": True,
+                                }
+                            )
+                            continue
+                        if command != {"type": "finish"}:
+                            raise ValueError("Send audio, a flush or a finish message.")
                         if size < rate // 10 * 2:
                             raise ValueError("Send at least 0.1 seconds of audio.")
                         if resampler is not None:

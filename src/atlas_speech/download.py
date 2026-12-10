@@ -54,9 +54,7 @@ PACKAGES = {
 
 def fetch(url: str, path: Path, expected: str) -> None:
     digest = hashlib.sha256()
-    request = urllib.request.Request(
-        url, headers={"User-Agent": "atlas-speech (model installer)"}
-    )
+    request = urllib.request.Request(url, headers={"User-Agent": "atlas-speech (model installer)"})
     with urllib.request.urlopen(request, timeout=120) as remote, path.open("wb") as output:
         for block in iter(lambda: remote.read(1024 * 1024), b""):
             digest.update(block)

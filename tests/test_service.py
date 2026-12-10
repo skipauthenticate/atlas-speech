@@ -92,7 +92,6 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(result.headers["content-type"], "audio/pcm")
         self.assertEqual(result.content, bytes(range(8)))
 
-
     def test_turn_scores_with_a_detector(self):
         self.assertEqual(
             self.client.post(
@@ -148,6 +147,19 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(sum(len(call.args[0]) for call in calls), 16000)
         self.assertTrue(all(call.args[1] == 16000 for call in calls))
         self.stream.close.assert_called_once()
+
+    def test_flush_returns_the_text_so_far(self):
+        self.stream.update_transcription.return_value = SimpleNamespace(
+            lines=[SimpleNamespace(text="So far")]
+        )
+        with self.client.websocket_connect(self.path) as socket:
+            socket.send_json({"type": "start", "sample_rate": 16000})
+            socket.send_bytes(bytes(3200))
+            socket.send_json({"type": "flush"})
+            self.assertEqual(
+                socket.receive_json(), {"type": "partial", "text": "So far", "flushed": True}
+            )
+        self.stream.update_transcription.assert_called_once_with(1)
 
     def test_invalid_message_releases_model(self):
         with self.client.websocket_connect(self.path) as socket:

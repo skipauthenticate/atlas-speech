@@ -29,7 +29,7 @@ The service listens on `127.0.0.1:8091`. `--host` and `--port` change that. Mode
 | `POST /v1/audio/transcriptions` | WAV body, or multipart `file` | `{"text"}` |
 | `POST /v1/audio/speech` | `{"input", "response_format": "wav" \| "pcm"}` | WAV, or 24 kHz PCM16 streamed as it is made |
 | `POST /v1/audio/turn` | WAV of the end of a turn | `{"probability"}` that the speaker has finished |
-| `WS /v1/audio/transcriptions/stream` | `{"type":"start","sample_rate":16000}`, PCM16 blocks, `{"type":"finish"}` | `{"type":"partial","text"}` while audio arrives, then `{"type":"final","text","turn_probability"}` |
+| `WS /v1/audio/transcriptions/stream` | `{"type":"start","sample_rate":16000}`, PCM16 blocks, `{"type":"finish"}` | `{"type":"partial","text"}` while audio arrives, then `{"type":"final","text","turn_probability"}`. Send `{"type":"flush"}` at a pause to get the text so far at once. |
 
 The service accepts requests from its own host only. Browsers can't call it directly; Atlas does.
 

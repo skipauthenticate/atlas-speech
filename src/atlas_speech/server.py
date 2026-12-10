@@ -88,7 +88,9 @@ def create_app(
         if turn_detector is None:
             raise HTTPException(404, "Start the service with the turn model installed.")
         if request.headers.get("content-type", "").partition(";")[0].lower() not in (
-            "audio/wav", "audio/x-wav", "audio/wave"
+            "audio/wav",
+            "audio/x-wav",
+            "audio/wave",
         ):
             raise HTTPException(415, "Send WAV audio.")
         try:
