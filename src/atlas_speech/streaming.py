@@ -1,4 +1,4 @@
-"""Receive one live turn from an Atlas client on the same host."""
+"""Recognize one stretch of speech while it is spoken, over a WebSocket."""
 
 import asyncio
 import json
@@ -16,10 +16,15 @@ TURN_TIMEOUT = 45
 IDLE_TIMEOUT = 5
 
 
-def mount_stream(app, recognizer, lock):
+def mount_stream(app, recognizer, lock, turn_detector=None):
     @app.websocket("/v1/audio/transcriptions/stream")
     async def recognize_live(socket: WebSocket):
-        # The caller is the local Atlas process, not a script from a browser page.
+        """Protocol: {"type":"start","sample_rate":16000|24000}, PCM16 blocks, {"type":"finish"}.
+
+        Replies: {"type":"partial","text"} while audio arrives, then
+        {"type":"final","text","turn_probability"} and close.
+        """
+        # The caller is a local harness process, not a script from a browser page.
         if socket.headers.get("origin"):
             await socket.close(code=1008)
             return
@@ -27,8 +32,24 @@ def mount_stream(app, recognizer, lock):
         if lock.locked():
             await socket.close(code=1013, reason="The recognizer is busy.")
             return
+        lines: dict[int, str] = {}
+        sent = ""
+
+        def on_event(event):
+            line = getattr(event, "line", None)
+            if line is not None:
+                lines[line.line_id] = line.text
+
+        async def send_partial():
+            nonlocal sent
+            text = " ".join(t for _, t in sorted(lines.items()) if t).strip()
+            if text and text != sent:
+                sent = text
+                await socket.send_json({"type": "partial", "text": text})
+
         async with lock:
             stream = None
+            heard: list[np.ndarray] = []
             try:
                 config = await asyncio.wait_for(socket.receive_json(), IDLE_TIMEOUT)
                 if not isinstance(config, dict) or config.get("type") != "start":
@@ -37,14 +58,15 @@ def mount_stream(app, recognizer, lock):
                 if type(rate) is not int or rate not in (16000, 24000):
                     raise ValueError("Select 16000 or 24000 Hz.")
                 resampler = soxr.ResampleStream(rate, 16000, 1) if rate != 16000 else None
-                stream = recognizer.create_stream(update_interval=0.5)
+                stream = recognizer.create_stream(update_interval=0.3)
+                stream.add_listener(on_event)
                 stream.start()
                 deadline = monotonic() + TURN_TIMEOUT
                 size = 0
                 while True:
                     timeout = min(IDLE_TIMEOUT, deadline - monotonic())
                     if timeout <= 0:
-                        raise asyncio.TimeoutError
+                        raise TimeoutError
                     message = await asyncio.wait_for(socket.receive(), timeout)
                     if message["type"] == "websocket.disconnect":
                         return
@@ -59,9 +81,23 @@ def mount_stream(app, recognizer, lock):
                                 np.empty(0, dtype=np.float32), last=True
                             )
                             if tail.size:
+                                heard.append(tail)
                                 await run_in_threadpool(stream.add_audio, tail.tolist(), 16000)
-                        result = await run_in_threadpool(stream.stop)
-                        await socket.send_json({"type": "final", "text": transcript_text(result)})
+                        audio = np.concatenate(heard)
+                        # Recognition and turn scoring read the same audio; run them together.
+                        final, probability = await asyncio.gather(
+                            run_in_threadpool(stream.stop),
+                            run_in_threadpool(turn_detector.score, audio)
+                            if turn_detector
+                            else asyncio.sleep(0),
+                        )
+                        await socket.send_json(
+                            {
+                                "type": "final",
+                                "text": transcript_text(final),
+                                "turn_probability": probability,
+                            }
+                        )
                         await socket.close()
                         return
                     size += len(block)
@@ -73,10 +109,12 @@ def mount_stream(app, recognizer, lock):
                     if resampler is not None:
                         samples = resampler.resample_chunk(samples)
                     if samples.size:
+                        heard.append(samples)
                         await run_in_threadpool(stream.add_audio, samples.tolist(), 16000)
+                        await send_partial()
             except WebSocketDisconnect:
                 pass
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await socket.close(code=1008, reason="The speech session expired.")
             except (ValueError, KeyError, RecursionError):
                 await socket.close(code=1003, reason="Invalid speech message.")

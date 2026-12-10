@@ -14,8 +14,8 @@ import pyarrow.parquet as pq
 import soundfile as sf
 from rapidfuzz.distance import Levenshtein
 
-from .download import KITTEN, MOONSHINE, PARAKEET, PHONON
-from .models import load_recognizer, load_synthesizer, pcm16, recognize, speech_chunks
+from atlas_speech.download import KITTEN, MOONSHINE, PARAKEET, PHONON
+from atlas_speech.models import load_recognizer, load_synthesizer, pcm16, recognize, speech_chunks
 
 PHRASES = (
     "I am ready to help.",

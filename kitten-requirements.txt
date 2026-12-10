@@ -1,2 +1,0 @@
---find-links https://k2-fsa.github.io/icefall/piper_phonemize.html
-piper-phonemize==1.5.9

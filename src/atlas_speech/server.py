@@ -1,4 +1,4 @@
-"""Run the local speech service for Atlas, Torch, or another HTTP client."""
+"""Serve speech recognition, speech synthesis and end-of-turn scoring over HTTP."""
 
 import argparse
 import asyncio
@@ -19,10 +19,12 @@ from .models import (
     kitten_pcm,
     load_recognizer,
     load_synthesizer,
+    read_audio,
     recognize,
     speech_chunks,
     synthesize,
 )
+from .turn import TURN_MODEL_FILE, TurnDetector
 
 AUDIO_LIMIT = 3 * 1024 * 1024
 TEXT_LIMIT = 16 * 1024
@@ -41,8 +43,10 @@ async def read_body(request: Request, limit: int) -> bytes:
     return b"".join([chunk async for chunk in limited_stream(request, limit)])
 
 
-def create_app(recognizer, synthesizer, stt_model: str, tts_model: str = PHONON) -> FastAPI:
-    app = FastAPI(title="Atlas local voice", docs_url=None, redoc_url=None)
+def create_app(
+    recognizer, synthesizer, stt_model: str, tts_model: str = PHONON, turn_detector=None
+) -> FastAPI:
+    app = FastAPI(title="Atlas speech", docs_url=None, redoc_url=None)
     # The two native engines can run together. Each processes one turn at a time.
     stt_lock = asyncio.Lock()
     tts_lock = asyncio.Lock()
@@ -70,7 +74,32 @@ def create_app(recognizer, synthesizer, stt_model: str, tts_model: str = PHONON)
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "stt_model": stt_model, "tts_model": tts_model}
+        return {
+            "status": "ok",
+            "stt_model": stt_model,
+            "tts_model": tts_model,
+            "streaming": stt_model == MEDIUM,
+            "turn": turn_detector is not None,
+        }
+
+    @app.post("/v1/audio/turn")
+    async def turn(request: Request):
+        """Probability that the speaker finished a thought, from a WAV of the turn's end."""
+        if turn_detector is None:
+            raise HTTPException(404, "Start the service with the turn model installed.")
+        if request.headers.get("content-type", "").partition(";")[0].lower() not in (
+            "audio/wav", "audio/x-wav", "audio/wave"
+        ):
+            raise HTTPException(415, "Send WAV audio.")
+        try:
+            rate, samples = read_audio(await read_body(request, AUDIO_LIMIT))
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        if rate != 16000:
+            import soxr
+
+            samples = soxr.resample(samples, rate, 16000)
+        return {"probability": await run_in_threadpool(turn_detector.score, samples)}
 
     @app.post("/v1/audio/transcriptions")
     async def transcriptions(request: Request):
@@ -169,7 +198,7 @@ def create_app(recognizer, synthesizer, stt_model: str, tts_model: str = PHONON)
     if stt_model == MEDIUM:
         from .streaming import mount_stream
 
-        mount_stream(app, recognizer, stt_lock)
+        mount_stream(app, recognizer, stt_lock, turn_detector)
     return app
 
 
@@ -178,6 +207,7 @@ def main() -> None:
     parser.add_argument("--models", type=Path, default=Path("models/voice"))
     parser.add_argument("--stt", choices=(MOONSHINE, PARAKEET, MEDIUM), default=MOONSHINE)
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8091)
     parser.add_argument("--tts", choices=(PHONON, KITTEN), default=PHONON)
     args = parser.parse_args()
@@ -186,11 +216,13 @@ def main() -> None:
     try:
         recognizer = load_recognizer(args.models, args.stt, args.threads)
         synthesizer = load_synthesizer(args.models, args.threads, args.tts)
+        turn_path = args.models / TURN_MODEL_FILE
+        turn_detector = TurnDetector(turn_path) if turn_path.is_file() else None
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     uvicorn.run(
-        create_app(recognizer, synthesizer, args.stt, args.tts),
-        host="127.0.0.1",
+        create_app(recognizer, synthesizer, args.stt, args.tts, turn_detector),
+        host=args.host,
         port=args.port,
         limit_concurrency=16,
         ws_max_size=65536,

@@ -7,8 +7,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from atlas_voice.conversation import TURN_MODEL_FILE, TURN_MODEL_SHA256
-from atlas_voice.speech_detection import SILERO_FILE, SILERO_SHA256
+from .turn import TURN_MODEL_FILE, TURN_MODEL_SHA256
 
 MOONSHINE = "moonshine-base-en"
 PARAKEET = "parakeet-tdt-v3"
@@ -56,7 +55,7 @@ PACKAGES = {
 def fetch(url: str, path: Path, expected: str) -> None:
     digest = hashlib.sha256()
     request = urllib.request.Request(
-        url, headers={"User-Agent": "Atlas-Voice (local model installer)"}
+        url, headers={"User-Agent": "atlas-speech (model installer)"}
     )
     with urllib.request.urlopen(request, timeout=120) as remote, path.open("wb") as output:
         for block in iter(lambda: remote.read(1024 * 1024), b""):
@@ -103,11 +102,6 @@ def install(models: Path, model: str) -> None:
         print(f"Installed {target}")
 
 
-def install_vad(models: Path) -> None:
-    base = "https://raw.githubusercontent.com/snakers4/silero-vad/v6.3"
-    install_verified_file(models, SILERO_FILE, SILERO_SHA256, f"{base}/src/silero_vad/data/silero_vad.onnx")
-
-
 def install_turn_detector(models: Path) -> None:
     revision = "f766f81d3cfdf7737ac64aad813d91bbfd56bf93"
     url = f"https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/{revision}/{TURN_MODEL_FILE}"
@@ -132,17 +126,10 @@ def main() -> None:
     parser.add_argument("--models", type=Path, default=Path("models/voice"))
     parser.add_argument("--stt", choices=(MOONSHINE, PARAKEET, MEDIUM), default=MOONSHINE)
     parser.add_argument("--tts", choices=(PHONON, KITTEN), default=PHONON)
-    only = parser.add_mutually_exclusive_group()
-    only.add_argument(
-        "--vad-only", action="store_true", help="Install only the Silero speech detector"
-    )
-    only.add_argument("--turn-only", action="store_true", help="Install only the acoustic turn detector")
+    parser.add_argument("--turn-only", action="store_true", help="Install only the turn model")
     args = parser.parse_args()
     if args.turn_only:
         install_turn_detector(args.models)
-        return
-    install_vad(args.models)
-    if args.vad_only:
         return
     install_turn_detector(args.models)
     install(args.models, args.stt)

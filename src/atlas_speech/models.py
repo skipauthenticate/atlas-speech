@@ -17,7 +17,7 @@ def model_dir(models: Path, model: str, required: tuple[str, ...]) -> Path:
     path = models / PACKAGES[model][1]
     for name in required:
         if not (path / name).exists():
-            raise FileNotFoundError(f"Missing {path / name}. Run python -m voice.download.")
+            raise FileNotFoundError(f"Missing {path / name}. Run atlas-speech-download.")
     return path
 
 
@@ -27,11 +27,11 @@ def load_recognizer(models: Path, model: str, threads: int):
             from moonshine_voice import ModelArch, Transcriber
         except ImportError as error:
             raise ValueError(
-                "Install voice/streaming-requirements.txt to use Moonshine Medium."
+                "Install atlas-speech[streaming] to use Moonshine Medium."
             ) from error
         path = models / MEDIUM
         if not (path / "streaming_config.json").is_file():
-            raise FileNotFoundError(f"Missing {path}. Run python -m voice.download --stt {MEDIUM}.")
+            raise FileNotFoundError(f"Missing {path}. Run atlas-speech-download --stt {MEDIUM}.")
         return Transcriber(path, ModelArch.MEDIUM_STREAMING)
     if model == MOONSHINE:
         path = model_dir(
@@ -66,13 +66,13 @@ def load_synthesizer(models: Path, threads: int, model: str = PHONON):
 
         path = models / PHONON
         if not (path / "model.q8.gguf").is_file():
-            raise FileNotFoundError(f"Missing {path}. Run python -m voice.download.")
+            raise FileNotFoundError(f"Missing {path}. Run atlas-speech-download.")
         ptts.set_num_threads(threads)
         return ptts.TTS(str(path), device="cpu", quant="q8", lang="en")
     try:
         import piper_phonemize  # noqa: F401
     except ImportError as error:
-        raise ValueError("Install voice/kitten-requirements.txt to use KittenTTS.") from error
+        raise ValueError("Install atlas-speech[kitten] to use KittenTTS.") from error
     path = model_dir(models, KITTEN, ("model.int8.onnx", "tokens.txt", "voices.bin"))
     config = sherpa.OfflineTtsConfig(
         model=sherpa.OfflineTtsModelConfig(

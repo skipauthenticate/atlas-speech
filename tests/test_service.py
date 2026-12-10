@@ -12,9 +12,10 @@ try:
     from fastapi.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
 
-    from .download import MEDIUM, MOONSHINE, PHONON
-    from .models import read_audio
-    from .server import create_app
+    from atlas_speech.download import MEDIUM, MOONSHINE, PHONON
+    from atlas_speech.models import read_audio
+    from atlas_speech.server import create_app
+    from atlas_speech.turn import features
 except ModuleNotFoundError as error:
     raise unittest.SkipTest(f"Install the optional speech test dependencies: {error}") from error
 
@@ -46,7 +47,14 @@ class ServiceTests(unittest.TestCase):
     def test_health_and_input_errors(self):
         status = self.client.get("/health")
         self.assertEqual(
-            status.json(), {"status": "ok", "stt_model": MOONSHINE, "tts_model": PHONON}
+            status.json(),
+            {
+                "status": "ok",
+                "stt_model": MOONSHINE,
+                "tts_model": PHONON,
+                "streaming": False,
+                "turn": False,
+            },
         )
         self.assertEqual(
             self.client.post("/v1/audio/speech", json={"input": "  "}).status_code, 422
@@ -77,12 +85,35 @@ class ServiceTests(unittest.TestCase):
         )
 
     def test_pcm_response_keeps_chunk_order(self):
-        with patch("voice.server.speech_chunks", return_value=iter_frames()):
+        with patch("atlas_speech.server.speech_chunks", return_value=iter_frames()):
             result = self.client.post(
                 "/v1/audio/speech", json={"input": "Hi", "response_format": "pcm"}
             )
         self.assertEqual(result.headers["content-type"], "audio/pcm")
         self.assertEqual(result.content, bytes(range(8)))
+
+
+    def test_turn_scores_with_a_detector(self):
+        self.assertEqual(
+            self.client.post(
+                "/v1/audio/turn", content=silent_wav(), headers={"Content-Type": "audio/wav"}
+            ).status_code,
+            404,
+        )
+        detector = MagicMock()
+        detector.score.return_value = 0.9
+        client = TestClient(
+            create_app(None, None, MOONSHINE, turn_detector=detector), base_url="http://localhost"
+        )
+        result = client.post(
+            "/v1/audio/turn", content=silent_wav(), headers={"Content-Type": "audio/wav"}
+        )
+        self.assertEqual(result.json(), {"probability": 0.9})
+        # 24 kHz input reaches the model at 16 kHz.
+        self.assertEqual(detector.score.call_args.args[0].size, 16000)
+
+    def test_features_shape(self):
+        self.assertEqual(features(np.zeros(128000, dtype=np.float32)).shape, (1, 80, 800))
 
 
 def iter_frames():
@@ -109,7 +140,10 @@ class StreamingTests(unittest.TestCase):
             for pos in range(0, len(signal), 1918):
                 socket.send_bytes(signal[pos : pos + 1918])
             socket.send_json({"type": "finish"})
-            self.assertEqual(socket.receive_json(), {"type": "final", "text": "Ready."})
+            self.assertEqual(
+                socket.receive_json(),
+                {"type": "final", "text": "Ready.", "turn_probability": None},
+            )
         calls = self.stream.add_audio.call_args_list
         self.assertEqual(sum(len(call.args[0]) for call in calls), 16000)
         self.assertTrue(all(call.args[1] == 16000 for call in calls))
